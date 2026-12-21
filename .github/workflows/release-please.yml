@@ -31,7 +31,7 @@ jobs:
           client-id: ${{ secrets.RELEASE_PLEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
 
-      - uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
+      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
         # No `release-type` input: setting it makes the action ignore
         # release-please-config.json (and its extra-files), so __version__
         # never gets bumped. The release type lives in the config file.
