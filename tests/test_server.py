@@ -79,6 +79,14 @@ async def test_tool_count():
     assert len(await mcp.list_tools()) == 28
 
 
+async def test_tool_annotations():
+    """Read-only and mutating tools are labeled for MCP clients."""
+    for tool in await mcp.list_tools():
+        read_only = tool.name in READ_ONLY_TOOLS
+        assert tool.annotations.read_only_hint is read_only, tool.name
+        assert tool.annotations.destructive_hint is not read_only, tool.name
+
+
 class TestToolHandlers:
     """Test that each tool handler calls the correct client method."""
 
