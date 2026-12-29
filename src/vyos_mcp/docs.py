@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -14,6 +15,8 @@ DEFAULT_BRANCH = "rolling"
 DOCS_PREFIX = "docs/"
 LEGACY_PREFIX = "docs/_rst_legacy/"
 DOC_EXTENSIONS = (".md", ".rst")
+# No '%', '?', '#' or '\\', which could change which URL gets requested.
+_DOC_PATH = re.compile(r"docs/[A-Za-z0-9_./-]+\.(?:md|rst)")
 GITHUB_API = "https://api.github.com"
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}"
 
@@ -118,8 +121,22 @@ class DocsClient:
         )
         return paths
 
+    @staticmethod
+    def _validate_path(path: str) -> None:
+        """Reject paths that could resolve outside the docs tree.
+
+        httpx collapses ".." segments, so an unchecked path could fetch any
+        public GitHub repository and pass its text off as VyOS docs.
+        """
+        if not _DOC_PATH.fullmatch(path) or ".." in path.split("/"):
+            raise ValueError(
+                f"Invalid docs path {path!r}: expected a .md or .rst page under "
+                f"{DOCS_PREFIX}, as returned by vyos_docs_search"
+            )
+
     async def read_page(self, path: str) -> str:
         """Fetch a single doc page by path, cached."""
+        self._validate_path(path)
         if self._is_valid(self._page_cache.get(path)):
             return self._page_cache[path].data
         async with httpx.AsyncClient() as client:

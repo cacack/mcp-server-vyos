@@ -274,6 +274,29 @@ class TestGetTree:
 
 
 class TestReadPage:
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "docs/../../../../evil/repo/main/page.md",
+            "../../../evil/repo/main/page.md",
+            "docs/%2e%2e/%2e%2e/page.md",
+            "docs/..\\..\\page.md",
+            "docs/index.md?x=.md",
+            "docs/index.md#x.md",
+            "docs/index.md\n",
+            "/docs/index.md",
+            "https://evil.example/docs/index.md",
+            "README.md",
+            "docs/conf.py",
+            "",
+        ],
+    )
+    async def test_rejects_path_outside_docs(self, path):
+        with patch("vyos_mcp.docs.httpx.AsyncClient") as mock_cls:
+            with pytest.raises(ValueError, match="Invalid docs path"):
+                await DocsClient().read_page(path)
+            mock_cls.assert_not_called()
+
     """Test read_page fetches and caches doc content."""
 
     async def test_fetches_page(self):
