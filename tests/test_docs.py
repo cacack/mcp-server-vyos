@@ -35,6 +35,9 @@ class TestDocTitle:
     def test_strips_rst_extension(self):
         assert DocsClient._doc_title("docs/legacy/page.rst") == "legacy/page"
 
+    def test_keeps_unknown_extension(self):
+        assert DocsClient._doc_title("docs/Makefile") == "Makefile"
+
 
 # Representative page content keyed by doc path. "groups" appears only in
 # the firewall groups page and "hairpin" only in nat44, so content-based
@@ -324,3 +327,21 @@ class TestReadPage:
             mock_cls.assert_not_called()
 
         assert content == "cached content"
+
+    async def test_http_error_includes_path(self):
+        client = DocsClient()
+        request = httpx.Request("GET", "https://raw.githubusercontent.com/test")
+        mock_response = MagicMock()
+        mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "404", request=request, response=httpx.Response(404, request=request)
+        )
+
+        with patch("vyos_mcp.docs.httpx.AsyncClient") as mock_cls:
+            mock_http = AsyncMock()
+            mock_http.get.return_value = mock_response
+            mock_ctx = AsyncMock()
+            mock_ctx.__aenter__.return_value = mock_http
+            mock_cls.return_value = mock_ctx
+
+            with pytest.raises(RuntimeError, match="page 'docs/nope.md'.*HTTP 404"):
+                await client.read_page("docs/nope.md")
