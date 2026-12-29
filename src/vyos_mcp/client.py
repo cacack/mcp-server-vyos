@@ -161,32 +161,32 @@ _CONFIRM_PENDING_MARKER = "another confirm is pending"
 _REVISION_MISSING_MARKER = "revision not available"
 
 
-def _check_commit_confirm_armed(result: dict) -> dict:
-    """Return result if commit-confirm armed; otherwise warn or raise.
+_BACKGROUND_COMMIT_WARNING = (
+    "Auto-rollback could NOT be verified: the router commits `service https` "
+    "changes in the background. Current VyOS arms commit-confirm for them; older "
+    "versions (e.g. 1.4) commit permanently. Verify API access, then vyos_confirm."
+)
 
-    A background (`service https`) commit gets a `warning` key, since arming
-    can't be verified. Any other success without the armed marker raises.
+
+def _rollback_reboots(config: dict) -> bool:
+    """Whether an expired commit-confirm reboots the router.
+
+    VyOS defaults to reboot, so anything but an explicit `reload` counts.
     """
-    if not result.get("success"):
-        return result
-    data = str(result.get("data") or "").lower()
-    if _ARMED_MARKER in data:
-        return result
-    if _BACKGROUND_COMMIT_MARKER in data:
-        return {
-            **result,
-            "warning": (
-                "Auto-rollback could NOT be verified: the router commits "
-                "`service https` changes in the background. Current VyOS arms "
-                "commit-confirm for them; older versions (e.g. 1.4) commit "
-                "permanently. Verify API access, then vyos_confirm."
-            ),
-        }
-    raise RuntimeError(
-        "Changes were committed PERMANENTLY with no auto-rollback armed: the "
-        "router did not acknowledge commit-confirm (this VyOS version may not "
-        "support commit-confirm via the API). Review the running config and "
-        f"revert manually if needed. Router response: {result.get('data')!r}"
+    node = config
+    for key in ("system", "config-management", "commit-confirm"):
+        node = node.get(key) or {}
+    return node.get("action") != "reload"
+
+
+def _reboot_warning(minutes: int) -> str:
+    return (
+        f"The router may REBOOT to its last SAVED config in {minutes} minute(s) "
+        "unless vyos_confirm is called: its commit-confirm action is not set to "
+        "`reload`. This applies even if nothing changed. VyOS does not report "
+        "this timer, so the rollback could not be verified. To revert without a "
+        "reboot in future, set `system config-management commit-confirm action "
+        "reload`."
     )
 
 
@@ -257,7 +257,10 @@ class VyOSClient:
         return await self._post("configure", commands)
 
     async def configure_confirm(
-        self, commands: list[dict], confirm_minutes: int = 5
+        self,
+        commands: list[dict],
+        confirm_minutes: int = 5,
+        allow_reboot: bool = True,
     ) -> dict:
         """Apply configuration with commit-confirm (auto-rollback safety).
 
@@ -267,14 +270,46 @@ class VyOSClient:
         Raises ValueError for an empty `commands`, and RuntimeError when the
         router committed without arming a rollback for these changes: either
         it doesn't support API commit-confirm, or one is already pending.
-        `service https` changes return with a `warning` (see
-        `_check_commit_confirm_armed`).
+        The result has a `warning` when the rollback can't be verified
+        (`service https` changes) or would reboot the router, and a `note`
+        when nothing changed. With `allow_reboot=False`, raises ValueError
+        before changing anything if the rollback would reboot the router.
         """
         if not commands:
             raise ValueError("commands must be a non-empty list")
+        return await self._post_commit_confirm(
+            "configure", {"commands": commands}, confirm_minutes, allow_reboot
+        )
+
+    async def _running_config(self) -> dict:
+        """Return the full running config, else raise RuntimeError."""
+        data = (await self.retrieve([])).get("data")
+        if not isinstance(data, dict):
+            raise RuntimeError("Could not read the running config from the router")
+        return data
+
+    async def _post_commit_confirm(
+        self,
+        endpoint: str,
+        payload: dict,
+        confirm_minutes: int,
+        allow_reboot: bool = True,
+    ) -> dict:
+        """Post a config change with commit-confirm and verify that it armed.
+
+        See `configure_confirm` for the errors, `warning`, and `note`.
+        """
+        before = await self._running_config()
+        reboots = _rollback_reboots(before)
+        if reboots and not allow_reboot:
+            raise ValueError(
+                "Nothing was changed: this relies on auto-rollback, which would "
+                "REBOOT this router. Set `system config-management commit-confirm "
+                "action reload` first."
+            )
         try:
             result = await self._post(
-                "configure", {"commands": commands, "confirm_time": confirm_minutes}
+                endpoint, {**payload, "confirm_time": confirm_minutes}
             )
         except httpx.HTTPStatusError as e:
             if _CONFIRM_PENDING_MARKER in e.response.text.lower():
@@ -286,7 +321,42 @@ class VyOSClient:
                     "config before confirming."
                 ) from e
             raise
-        return _check_commit_confirm_armed(result)
+        if not result.get("success"):
+            return result
+
+        data = str(result.get("data") or "").lower()
+        if _ARMED_MARKER in data:
+            # The reply is authoritative: this change may have set the action.
+            reboots = "before reload" not in data
+        warnings = []
+        if _BACKGROUND_COMMIT_MARKER in data:
+            warnings.append(_BACKGROUND_COMMIT_WARNING)
+        if reboots:
+            warnings.append(_reboot_warning(confirm_minutes))
+        if warnings:
+            return {**result, "warning": " ".join(warnings)}
+        if _ARMED_MARKER in data:
+            return result
+        # An unacknowledged commit means nothing changed, the change itself
+        # switched rollback to reboot, or the router ignored confirm_time; only
+        # the config tells them apart.
+        try:
+            after = await self._running_config()
+        except (httpx.HTTPError, RuntimeError, TimeoutError):
+            after = None
+        if not data and after == before:
+            return {
+                **result,
+                "note": "Nothing changed, so there is nothing to confirm.",
+            }
+        if after is not None and _rollback_reboots(after):
+            return {**result, "warning": _reboot_warning(confirm_minutes)}
+        raise RuntimeError(
+            "Changes were committed PERMANENTLY with no auto-rollback armed: the "
+            "router did not acknowledge commit-confirm (this VyOS version may not "
+            "support commit-confirm via the API). Review the running config and "
+            f"revert manually if needed. Router response: {result.get('data')!r}"
+        )
 
     async def validate(self, commands: list[dict]) -> dict:
         """Validate configuration commands without persisting.
@@ -294,9 +364,12 @@ class VyOSClient:
         Uses commit-confirm with a 1-minute rollback window and does not
         confirm, so the router automatically reverts.  This is not a true
         dry-run — the configuration is temporarily applied.  Raises like
-        `configure_confirm` when the changes were committed unprotected.
+        `configure_confirm` when the changes were committed unprotected, and
+        refuses to run when the rollback would reboot the router.
         """
-        return await self.configure_confirm(commands, confirm_minutes=1)
+        return await self.configure_confirm(
+            commands, confirm_minutes=1, allow_reboot=False
+        )
 
     async def confirm(self) -> dict:
         """Confirm a pending commit-confirm."""
@@ -318,20 +391,33 @@ class VyOSClient:
                 "file already on the router"
             )
 
-    async def load(self, file: str) -> dict:
-        """Load a configuration file."""
-        self._require_router_path(file)
-        return await self._post("config-file", {"op": "load", "file": file})
+    async def load(self, file: str, confirm_minutes: int = 5) -> dict:
+        """Load a configuration file with commit-confirm.
 
-    async def merge(self, file: str | None = None, string: str | None = None) -> dict:
-        """Merge a configuration file or string into running config."""
+        Raises like `configure_confirm` when committed unprotected.
+        """
+        self._require_router_path(file)
+        return await self._post_commit_confirm(
+            "config-file", {"op": "load", "file": file}, confirm_minutes
+        )
+
+    async def merge(
+        self,
+        file: str | None = None,
+        string: str | None = None,
+        confirm_minutes: int = 5,
+    ) -> dict:
+        """Merge a configuration file or string with commit-confirm.
+
+        Raises like `configure_confirm` when committed unprotected.
+        """
         payload: dict = {"op": "merge"}
         if file:
             self._require_router_path(file)
             payload["file"] = file
         if string:
             payload["string"] = string
-        return await self._post("config-file", payload)
+        return await self._post_commit_confirm("config-file", payload, confirm_minutes)
 
     async def _commit_file(self, rev: int) -> str | None:
         """Fetch the config.boot text archived for commit revision `rev`.
