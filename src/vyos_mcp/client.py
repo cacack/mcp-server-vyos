@@ -272,9 +272,21 @@ class VyOSClient:
         """
         if not commands:
             raise ValueError("commands must be a non-empty list")
+        return await self._post_commit_confirm(
+            "configure", {"commands": commands}, confirm_minutes
+        )
+
+    async def _post_commit_confirm(
+        self, endpoint: str, payload: dict, confirm_minutes: int
+    ) -> dict:
+        """Post a config change with commit-confirm and verify that it armed.
+
+        Raises RuntimeError when the router committed without arming a
+        rollback for these changes (see `configure_confirm`).
+        """
         try:
             result = await self._post(
-                "configure", {"commands": commands, "confirm_time": confirm_minutes}
+                endpoint, {**payload, "confirm_time": confirm_minutes}
             )
         except httpx.HTTPStatusError as e:
             if _CONFIRM_PENDING_MARKER in e.response.text.lower():
@@ -318,20 +330,33 @@ class VyOSClient:
                 "file already on the router"
             )
 
-    async def load(self, file: str) -> dict:
-        """Load a configuration file."""
-        self._require_router_path(file)
-        return await self._post("config-file", {"op": "load", "file": file})
+    async def load(self, file: str, confirm_minutes: int = 5) -> dict:
+        """Load a configuration file with commit-confirm.
 
-    async def merge(self, file: str | None = None, string: str | None = None) -> dict:
-        """Merge a configuration file or string into running config."""
+        Raises like `configure_confirm` when committed unprotected.
+        """
+        self._require_router_path(file)
+        return await self._post_commit_confirm(
+            "config-file", {"op": "load", "file": file}, confirm_minutes
+        )
+
+    async def merge(
+        self,
+        file: str | None = None,
+        string: str | None = None,
+        confirm_minutes: int = 5,
+    ) -> dict:
+        """Merge a configuration file or string with commit-confirm.
+
+        Raises like `configure_confirm` when committed unprotected.
+        """
         payload: dict = {"op": "merge"}
         if file:
             self._require_router_path(file)
             payload["file"] = file
         if string:
             payload["string"] = string
-        return await self._post("config-file", payload)
+        return await self._post_commit_confirm("config-file", payload, confirm_minutes)
 
     async def _commit_file(self, rev: int) -> str | None:
         """Fetch the config.boot text archived for commit revision `rev`.

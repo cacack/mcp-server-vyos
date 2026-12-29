@@ -239,9 +239,11 @@ class TestPayloads:
         )
 
     async def test_load(self, client):
-        await client.load("/config/test.config")
+        client._post.return_value = ARMED
+        assert await client.load("/config/test.config") == ARMED
         client._post.assert_called_once_with(
-            "config-file", {"op": "load", "file": "/config/test.config"}
+            "config-file",
+            {"op": "load", "file": "/config/test.config", "confirm_time": 5},
         )
 
     @pytest.mark.parametrize("scheme", ["http", "https", "scp", "sftp", "ftp", "tftp"])
@@ -252,17 +254,40 @@ class TestPayloads:
         client._post.assert_not_called()
 
     async def test_merge_file(self, client):
-        await client.merge(file="/config/test.config")
+        client._post.return_value = ARMED
+        assert await client.merge(file="/config/test.config") == ARMED
         client._post.assert_called_once_with(
-            "config-file", {"op": "merge", "file": "/config/test.config"}
+            "config-file",
+            {"op": "merge", "file": "/config/test.config", "confirm_time": 5},
         )
 
     async def test_merge_string(self, client):
         cfg = 'interfaces { ethernet eth1 { description "test" } }'
+        client._post.return_value = ARMED
         await client.merge(string=cfg)
         client._post.assert_called_once_with(
-            "config-file", {"op": "merge", "string": cfg}
+            "config-file", {"op": "merge", "string": cfg, "confirm_time": 5}
         )
+
+    @pytest.mark.parametrize("op", ["load", "merge"])
+    async def test_load_merge_not_armed_raises(self, client, op):
+        # e.g. a VyOS version that ignores confirm_time on /config-file
+        with pytest.raises(RuntimeError, match="PERMANENTLY"):
+            await getattr(client, op)("/config/test.config")
+
+    @pytest.mark.parametrize("op", ["load", "merge"])
+    async def test_load_merge_pending_raises(self, client, op):
+        request = httpx.Request("POST", f"{URL}/config-file")
+        response = httpx.Response(
+            400,
+            json={"success": False, "error": "Another confirm is pending\n"},
+            request=request,
+        )
+        client._post.side_effect = httpx.HTTPStatusError(
+            "400", request=request, response=response
+        )
+        with pytest.raises(RuntimeError, match="COMMITTED"):
+            await getattr(client, op)("/config/test.config")
 
     async def test_config_diff_default(self, client):
         client._post.side_effect = commit_files({0: "a\nb-new\n", 1: "a\nb-old\n"})

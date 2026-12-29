@@ -356,7 +356,11 @@ async def vyos_reset(path: list[str]) -> dict:
 
 @_tool()
 async def vyos_load(file: str) -> dict:
-    """Load a VyOS configuration file.
+    """Load a VyOS configuration file with commit-confirm.
+
+    Changes auto-revert after 5 minutes unless confirmed with vyos_confirm.
+    As with vyos_configure, don't call this while a confirm is pending, and
+    an error saying changes were COMMITTED means they are live.
 
     Args:
         file: Path to config file on the router,
@@ -368,7 +372,11 @@ async def vyos_load(file: str) -> dict:
 
 @_tool()
 async def vyos_merge(file: str | None = None, string: str | None = None) -> dict:
-    """Merge a configuration into the running config.
+    """Merge a configuration into the running config with commit-confirm.
+
+    Changes auto-revert after 5 minutes unless confirmed with vyos_confirm.
+    As with vyos_configure, don't call this while a confirm is pending, and
+    an error saying changes were COMMITTED means they are live.
 
     Provide either a file path on the router or an inline
     config string (VyOS curly-brace format).
