@@ -23,6 +23,12 @@ def make_client(**kwargs) -> VyOSClient:
     return VyOSClient(url=URL, api_key=KEY, **kwargs)
 
 
+# Running configs: rollback by reload, and VyOS's default (reboot).
+RELOAD = {"system": {"config-management": {"commit-confirm": {"action": "reload"}}}}
+CHANGED = {**RELOAD, "interfaces": {"dummy": {"dum0": {}}}}
+SET_DUM0 = [{"op": "set", "path": ["interfaces", "dummy", "dum0"]}]
+
+
 # What `show system commit file N` returns for a revision that doesn't exist.
 MISSING_REVISION = {
     "success": True,
@@ -96,6 +102,7 @@ class TestPayloads:
     def client(self):
         c = make_client()
         c._post = AsyncMock(return_value={"success": True, "data": None, "error": None})
+        c._running_config = AsyncMock(return_value=RELOAD)
         return c
 
     async def test_retrieve(self, client):
@@ -160,6 +167,7 @@ class TestPayloads:
 
     @pytest.mark.parametrize("data", ["", None, "Configuration committed"])
     async def test_configure_confirm_not_armed_raises(self, client, data):
+        client._running_config.side_effect = [RELOAD, CHANGED]
         client._post.return_value = {"success": True, "data": data, "error": None}
         cmds = [{"op": "set", "path": ["interfaces", "dummy", "dum0"]}]
         with pytest.raises(RuntimeError, match="PERMANENTLY"):
@@ -174,6 +182,75 @@ class TestPayloads:
         cmds = [{"op": "set", "path": ["interfaces", "dummy", "dum0"]}]
         with pytest.raises(RuntimeError, match="PERMANENTLY"):
             await client.configure_confirm(cmds)
+
+    async def test_configure_confirm_no_change_is_not_an_error(self, client):
+        client._post.return_value = {"success": True, "data": "", "error": None}
+        out = await client.configure_confirm(SET_DUM0)
+        assert "Nothing changed" in out["note"]
+
+    async def test_configure_confirm_unreadable_config_raises(self, client):
+        # Can't prove nothing changed, so assume an unprotected commit
+        client._running_config.side_effect = [RELOAD, TimeoutError("slow")]
+        with pytest.raises(RuntimeError, match="PERMANENTLY"):
+            await client.configure_confirm(SET_DUM0)
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {},
+            {"system": {"config-management": {}}},
+            {"system": {"config-management": {"commit-confirm": {"action": "reboot"}}}},
+        ],
+    )
+    @pytest.mark.parametrize("data", ["", "Initialized commit-confirm; before reboot"])
+    async def test_reboot_mode_warns(self, client, config, data):
+        # Even with no change: this mode starts the timer before committing
+        client._running_config.return_value = config
+        client._post.return_value = {"success": True, "data": data, "error": None}
+        out = await client.configure_confirm(SET_DUM0)
+        assert "REBOOT" in out["warning"]
+        assert "note" not in out
+
+    async def test_switching_to_reload_does_not_warn(self, client):
+        client._running_config.return_value = {}
+        client._post.return_value = ARMED
+        assert await client.configure_confirm(SET_DUM0) == ARMED
+
+    async def test_switching_to_reboot_warns(self, client):
+        # e.g. vyos_load of a config without `action reload`
+        client._running_config.side_effect = [RELOAD, {}]
+        out = await client.load("/config/test.config")
+        assert "REBOOT" in out["warning"]
+
+    async def test_reboot_mode_background_commit_has_both_warnings(self, client):
+        client._running_config.return_value = {}
+        client._post.return_value = {
+            "success": True,
+            "data": "commit will be called in the background",
+            "error": None,
+        }
+        out = await client.configure_confirm(SET_DUM0)
+        assert "could NOT be verified" in out["warning"]
+        assert "REBOOT" in out["warning"]
+
+    async def test_validate_refuses_in_reboot_mode(self, client):
+        client._running_config.return_value = {}
+        with pytest.raises(ValueError, match="Nothing was changed.*REBOOT"):
+            await client.validate(SET_DUM0)
+        client._post.assert_not_called()
+
+    async def test_running_config(self):
+        c = make_client()
+        c._post = AsyncMock(return_value={"success": True, "data": RELOAD})
+        assert await c._running_config() == RELOAD
+        c._post.assert_called_once_with("retrieve", {"op": "showConfig", "path": []})
+
+    async def test_unreadable_config_blocks_change(self):
+        c = make_client()
+        c._post = AsyncMock(return_value={"success": False, "data": None})
+        with pytest.raises(RuntimeError, match="Could not read the running config"):
+            await c.configure_confirm(SET_DUM0)
+        c._post.assert_called_once()
 
     async def test_configure_confirm_background_commit_warns(self, client):
         result = {
@@ -272,6 +349,7 @@ class TestPayloads:
     @pytest.mark.parametrize("op", ["load", "merge"])
     async def test_load_merge_not_armed_raises(self, client, op):
         # e.g. a VyOS version that ignores confirm_time on /config-file
+        client._running_config.side_effect = [RELOAD, CHANGED]
         with pytest.raises(RuntimeError, match="PERMANENTLY"):
             await getattr(client, op)("/config/test.config")
 

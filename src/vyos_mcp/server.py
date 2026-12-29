@@ -276,7 +276,8 @@ async def vyos_validate(commands: list[dict]) -> dict:
 
     A successful response means the syntax is valid. An HTTP error means the
     commands contain invalid syntax or paths — unless it says the changes were
-    COMMITTED, in which case they persist and must be reviewed.
+    COMMITTED, in which case they persist and must be reviewed. Refuses to run
+    if the router is set to reboot, rather than reload, on rollback.
 
     Args:
         commands: List of config operations, each with 'op'
@@ -303,7 +304,8 @@ async def vyos_configure(commands: list[dict]) -> dict:
     before calling again: a call while one is pending commits WITHOUT its
     own rollback and raises. An error saying changes were COMMITTED means
     they are live; do not retry blindly. A `warning` key in the result
-    means auto-rollback could not be verified (`service https` changes).
+    means auto-rollback could not be verified, or that the router will REBOOT
+    unless confirmed; always tell the user about it.
 
     Args:
         commands: List of config operations, each with 'op'
@@ -360,7 +362,8 @@ async def vyos_load(file: str) -> dict:
 
     Changes auto-revert after 5 minutes unless confirmed with vyos_confirm.
     As with vyos_configure, don't call this while a confirm is pending, and
-    an error saying changes were COMMITTED means they are live.
+    an error saying changes were COMMITTED means they are live. A `warning`
+    may mean the router will REBOOT unless confirmed; tell the user.
 
     Args:
         file: Path to config file on the router,
@@ -376,7 +379,8 @@ async def vyos_merge(file: str | None = None, string: str | None = None) -> dict
 
     Changes auto-revert after 5 minutes unless confirmed with vyos_confirm.
     As with vyos_configure, don't call this while a confirm is pending, and
-    an error saying changes were COMMITTED means they are live.
+    an error saying changes were COMMITTED means they are live. A `warning`
+    may mean the router will REBOOT unless confirmed; tell the user.
 
     Provide either a file path on the router or an inline
     config string (VyOS curly-brace format).

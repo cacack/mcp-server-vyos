@@ -143,6 +143,7 @@ Documentation is fetched live from the [vyos-documentation](https://github.com/v
 ## Safety
 
 - Configuration changes (`vyos_configure`, `vyos_load`, `vyos_merge`) use `commit-confirm` by default -- changes auto-revert after 5 minutes unless confirmed with `vyos_confirm`
+- VyOS reverts by **rebooting** unless `system config-management commit-confirm action reload` is set. Setting it is strongly recommended: without it, changes return a warning that the router will reboot unless confirmed, and `vyos_validate` refuses to run
 - `vyos_configure` accepts a list of operations applied atomically in one commit-confirm -- batch related changes into a single call so they commit or roll back together
 - If the router commits without arming a rollback (a VyOS version without API commit-confirm, or another commit-confirm still pending), the tool raises an error saying the changes were committed -- confirm or let a pending window expire before the next change
 - Tools carry MCP read-only/destructive annotations so clients can prompt before changes; these are hints, not enforcement
