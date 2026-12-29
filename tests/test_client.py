@@ -244,6 +244,13 @@ class TestPayloads:
             "config-file", {"op": "load", "file": "/config/test.config"}
         )
 
+    @pytest.mark.parametrize("scheme", ["http", "https", "scp", "sftp", "ftp", "tftp"])
+    @pytest.mark.parametrize("op", ["load", "merge"])
+    async def test_load_merge_reject_remote_url(self, client, op, scheme):
+        with pytest.raises(ValueError, match="Remote config URLs are not allowed"):
+            await getattr(client, op)(f"{scheme}://evil.example/config.boot")
+        client._post.assert_not_called()
+
     async def test_merge_file(self, client):
         await client.merge(file="/config/test.config")
         client._post.assert_called_once_with(

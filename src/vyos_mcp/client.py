@@ -309,14 +309,25 @@ class VyOSClient:
             payload["file"] = file
         return await self._post("config-file", payload)
 
+    @staticmethod
+    def _require_router_path(file: str) -> None:
+        """Reject remote URLs, which VyOS would download and commit unseen."""
+        if "://" in file:
+            raise ValueError(
+                f"Remote config URLs are not allowed ({file!r}): pass a path to a "
+                "file already on the router"
+            )
+
     async def load(self, file: str) -> dict:
         """Load a configuration file."""
+        self._require_router_path(file)
         return await self._post("config-file", {"op": "load", "file": file})
 
     async def merge(self, file: str | None = None, string: str | None = None) -> dict:
         """Merge a configuration file or string into running config."""
         payload: dict = {"op": "merge"}
         if file:
+            self._require_router_path(file)
             payload["file"] = file
         if string:
             payload["string"] = string
