@@ -1,18 +1,21 @@
-"""VyOS documentation client fetching RST docs from GitHub."""
+"""VyOS documentation client fetching docs from GitHub."""
 
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from dataclasses import dataclass, field
 
 import httpx
 
 REPO = "vyos/vyos-documentation"
-BRANCH = "current"
+DEFAULT_BRANCH = "rolling"
 DOCS_PREFIX = "docs/"
+LEGACY_PREFIX = "docs/_rst_legacy/"
+DOC_EXTENSIONS = (".md", ".rst")
 GITHUB_API = "https://api.github.com"
-RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}"
 
 DEFAULT_TTL = 3600  # 1 hour
 DEFAULT_FETCH_LIMIT = 30  # max candidate pages fetched (and so results) per search
@@ -57,6 +60,10 @@ def _make_snippet(content: str, content_lower: str, terms: list[str]) -> str | N
     return f"{prefix}{window}{suffix}"
 
 
+def _default_branch() -> str:
+    return os.environ.get("VYOS_DOCS_BRANCH") or DEFAULT_BRANCH
+
+
 @dataclass
 class DocsClient:
     """Fetches and caches VyOS documentation from GitHub."""
@@ -65,26 +72,44 @@ class DocsClient:
     # Caps both the per-search page fetches and, since only fetched pages can
     # rank, the maximum number of results returned.
     fetch_limit: int = DEFAULT_FETCH_LIMIT
+    branch: str = field(default_factory=_default_branch)
     _tree_cache: CacheEntry | None = field(default=None, repr=False)
     _page_cache: dict[str, CacheEntry] = field(default_factory=dict, repr=False)
 
     def _is_valid(self, entry: CacheEntry | None) -> bool:
         return entry is not None and time.monotonic() < entry.expires_at
 
+    @staticmethod
+    def _doc_title(path: str) -> str:
+        """Return a doc path without the docs/ prefix or file extension."""
+        title = path.removeprefix(DOCS_PREFIX)
+        for ext in DOC_EXTENSIONS:
+            if title.endswith(ext):
+                return title[: -len(ext)]
+        return title
+
     async def get_tree(self) -> list[str]:
-        """Get the list of all RST doc paths, cached."""
+        """Get the list of all doc paths, cached."""
         if self._is_valid(self._tree_cache):
             return self._tree_cache.data
 
-        url = f"{GITHUB_API}/repos/{REPO}/git/trees/{BRANCH}?recursive=1"
+        url = f"{GITHUB_API}/repos/{REPO}/git/trees/{self.branch}?recursive=1"
         async with httpx.AsyncClient() as client:
             resp = await client.get(url)
-            resp.raise_for_status()
+            try:
+                resp.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                raise RuntimeError(
+                    f"Failed to fetch VyOS docs tree for branch '{self.branch}': "
+                    f"HTTP {exc.response.status_code}"
+                ) from exc
 
         paths = [
             item["path"]
             for item in resp.json()["tree"]
-            if item["path"].startswith(DOCS_PREFIX) and item["path"].endswith(".rst")
+            if item["path"].startswith(DOCS_PREFIX)
+            and not item["path"].startswith(LEGACY_PREFIX)
+            and item["path"].endswith(DOC_EXTENSIONS)
         ]
 
         self._tree_cache = CacheEntry(
@@ -94,7 +119,7 @@ class DocsClient:
         return paths
 
     async def read_page(self, path: str) -> str:
-        """Fetch a single RST page by path, cached."""
+        """Fetch a single doc page by path, cached."""
         if self._is_valid(self._page_cache.get(path)):
             return self._page_cache[path].data
         async with httpx.AsyncClient() as client:
@@ -110,9 +135,15 @@ class DocsClient:
             return self._page_cache[path].data
 
         # Raw content endpoint is simpler and doesn't need base64 decoding
-        url = f"{RAW_BASE}/{path}"
+        url = f"{RAW_BASE}/{self.branch}/{path}"
         resp = await client.get(url)
-        resp.raise_for_status()
+        try:
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError(
+                f"Failed to fetch VyOS docs page '{path}': "
+                f"HTTP {exc.response.status_code}"
+            ) from exc
 
         content = resp.text
         self._page_cache[path] = CacheEntry(
@@ -155,7 +186,7 @@ class DocsClient:
         # Phase 1: cheap path scoring picks the fetch candidates.
         path_scored: list[tuple[int, str]] = []
         for path in paths:
-            searchable = path.removeprefix(DOCS_PREFIX).removesuffix(".rst").lower()
+            searchable = self._doc_title(path).lower()
             score = sum(1 for term in terms if term in searchable)
             if score > 0:
                 path_scored.append((score, path))
@@ -176,7 +207,7 @@ class DocsClient:
 
         ranked: list[tuple[int, int, str, str | None]] = []
         for path, content in zip(candidates, contents):
-            path_lower = path.removeprefix(DOCS_PREFIX).removesuffix(".rst").lower()
+            path_lower = self._doc_title(path).lower()
             # gather(return_exceptions=True) also surfaces BaseException
             # subclasses such as CancelledError, so guard on BaseException.
             if isinstance(content, BaseException):
@@ -198,7 +229,7 @@ class DocsClient:
         return [
             {
                 "path": path,
-                "title": path.removeprefix(DOCS_PREFIX).removesuffix(".rst"),
+                "title": self._doc_title(path),
                 "snippet": snippet,
             }
             for _matched, _freq, path, snippet in ranked[:max_results]
