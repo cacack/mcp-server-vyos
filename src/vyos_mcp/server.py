@@ -447,11 +447,11 @@ async def vyos_docs_search(query: str, max_results: int = 10) -> list[dict]:
 async def vyos_docs_read(path: str) -> str:
     """Read a VyOS documentation page.
 
-    Fetches the raw RST content from the VyOS docs repository.
+    Fetches the raw Markdown content from the VyOS docs repository.
     Use vyos_docs_search to find the path for a topic.
 
     Args:
-        path: Doc path, e.g. "docs/configuration/firewall/groups.rst"
+        path: Doc path, e.g. "docs/configuration/firewall/groups.md"
     """
     return await _docs_client.read_page(path)
 

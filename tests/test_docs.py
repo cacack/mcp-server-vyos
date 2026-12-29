@@ -3,6 +3,7 @@
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from vyos_mcp.docs import CacheEntry, DocsClient
@@ -24,46 +25,57 @@ class TestCacheEntry:
         assert client._is_valid(None) is False
 
 
+class TestDocTitle:
+    def test_strips_md_extension(self):
+        assert (
+            DocsClient._doc_title("docs/configuration/firewall/groups.md")
+            == "configuration/firewall/groups"
+        )
+
+    def test_strips_rst_extension(self):
+        assert DocsClient._doc_title("docs/legacy/page.rst") == "legacy/page"
+
+
 # Representative page content keyed by doc path. "groups" appears only in
 # the firewall groups page and "hairpin" only in nat44, so content-based
 # ranking is observable in tests.
 PAGE_CONTENT = {
-    "docs/configuration/firewall/groups.rst": (
+    "docs/configuration/firewall/groups.md": (
         "Firewall Groups\n===============\n\nFirewall groups let you define "
         "reusable network, port, and interface groups for firewall rules."
     ),
-    "docs/configuration/firewall/index.rst": (
+    "docs/configuration/firewall/index.md": (
         "Firewall\n========\n\nConfigure stateful firewall rules and policies."
     ),
-    "docs/configuration/firewall/ipv4.rst": (
+    "docs/configuration/firewall/ipv4.md": (
         "IPv4 Firewall\n=============\n\nIPv4 firewall ruleset configuration."
     ),
-    "docs/configuration/firewall/ipv6.rst": (
+    "docs/configuration/firewall/ipv6.md": (
         "IPv6 Firewall\n=============\n\nIPv6 firewall ruleset configuration."
     ),
-    "docs/configuration/firewall/zone.rst": (
+    "docs/configuration/firewall/zone.md": (
         "Zone-based Firewall\n===================\n\nZone policy firewall config."
     ),
-    "docs/configuration/nat/index.rst": (
+    "docs/configuration/nat/index.md": (
         "NAT\n===\n\nNetwork address translation overview and configuration."
     ),
-    "docs/configuration/nat/nat44.rst": (
+    "docs/configuration/nat/nat44.md": (
         "NAT44\n=====\n\nSource and destination NAT for IPv4. Supports hairpin "
         "NAT so internal hosts can reach internal services via the public address."
     ),
-    "docs/configuration/nat/nat66.rst": (
+    "docs/configuration/nat/nat66.md": (
         "NAT66\n=====\n\nIPv6-to-IPv6 network prefix translation configuration."
     ),
-    "docs/configuration/interfaces/bonding.rst": (
+    "docs/configuration/interfaces/bonding.md": (
         "Bonding\n=======\n\nLink aggregation / bonding interface configuration."
     ),
-    "docs/configuration/interfaces/ethernet.rst": (
+    "docs/configuration/interfaces/ethernet.md": (
         "Ethernet\n========\n\nEthernet interface configuration."
     ),
-    "docs/automation/vyos-api.rst": (
+    "docs/automation/vyos-api.md": (
         "VyOS API\n========\n\nThe HTTP API for automation and config management."
     ),
-    "docs/configexamples/firewall.rst": (
+    "docs/configexamples/firewall.md": (
         "Firewall Example\n================\n\nA worked firewall config example."
     ),
 }
@@ -99,7 +111,7 @@ class TestSearch:
     async def test_multi_term_ranking(self, client_with_tree):
         results = await client_with_tree.search("firewall groups")
         # "firewall/groups" should rank first (matches both terms)
-        assert results[0]["path"] == "docs/configuration/firewall/groups.rst"
+        assert results[0]["path"] == "docs/configuration/firewall/groups.md"
 
     async def test_no_matches(self, client_with_tree):
         results = await client_with_tree.search("nonexistent_topic_xyz")
@@ -120,13 +132,13 @@ class TestSearch:
             assert "path" in r
             assert "title" in r
             assert r["path"].startswith("docs/")
-            assert r["path"].endswith(".rst")
+            assert r["path"].endswith(".md")
             assert not r["title"].startswith("docs/")
-            assert not r["title"].endswith(".rst")
+            assert not r["title"].endswith(".md")
 
     async def test_snippet_included(self, client_with_tree):
         results = await client_with_tree.search("firewall groups")
-        groups = next(r for r in results if r["path"].endswith("firewall/groups.rst"))
+        groups = next(r for r in results if r["path"].endswith("firewall/groups.md"))
         assert "snippet" in groups
         assert "groups" in groups["snippet"].lower()
 
@@ -134,7 +146,7 @@ class TestSearch:
         # Both nat pages match "nat" by path, but only nat44 mentions
         # "hairpin" in its body, so content scoring lifts it to the top.
         results = await client_with_tree.search("nat hairpin")
-        assert results[0]["path"] == "docs/configuration/nat/nat44.rst"
+        assert results[0]["path"] == "docs/configuration/nat/nat44.md"
 
     async def test_no_match_skips_fetch(self, client_with_tree):
         # Zero path matches must return [] without fetching any page.
@@ -146,7 +158,7 @@ class TestSearch:
 
     async def test_fetch_failure_graceful(self, client_with_tree):
         async def flaky(client, path):
-            if path.endswith("firewall/groups.rst"):
+            if path.endswith("firewall/groups.md"):
                 raise RuntimeError("boom")
             return PAGE_CONTENT[path]
 
@@ -155,11 +167,11 @@ class TestSearch:
 
         by_path = {r["path"]: r for r in results}
         # The failed page is still present as a path-only match, snippet None.
-        groups = by_path.get("docs/configuration/firewall/groups.rst")
+        groups = by_path.get("docs/configuration/firewall/groups.md")
         assert groups is not None
         assert groups["snippet"] is None
         # A page that fetched cleanly still gets a snippet.
-        index = by_path.get("docs/configuration/firewall/index.rst")
+        index = by_path.get("docs/configuration/firewall/index.md")
         assert index is not None and index["snippet"] is not None
 
 
@@ -171,8 +183,13 @@ class TestGetTree:
         mock_response = MagicMock()
         mock_response.json.return_value = {
             "tree": [
-                {"path": "docs/configuration/firewall/groups.rst", "type": "blob"},
-                {"path": "docs/configuration/nat/index.rst", "type": "blob"},
+                {"path": "docs/configuration/firewall/groups.md", "type": "blob"},
+                {"path": "docs/configuration/nat/index.md", "type": "blob"},
+                {"path": "docs/legacy-page.rst", "type": "blob"},
+                {
+                    "path": "docs/_rst_legacy/configuration/firewall/groups.rst",
+                    "type": "blob",
+                },
                 {"path": "docs/Makefile", "type": "blob"},
                 {"path": "src/something.py", "type": "blob"},
             ]
@@ -189,14 +206,15 @@ class TestGetTree:
             paths = await client.get_tree()
 
         assert paths == [
-            "docs/configuration/firewall/groups.rst",
-            "docs/configuration/nat/index.rst",
+            "docs/configuration/firewall/groups.md",
+            "docs/configuration/nat/index.md",
+            "docs/legacy-page.rst",
         ]
 
     async def test_uses_cache_on_second_call(self):
         client = DocsClient()
         client._tree_cache = CacheEntry(
-            data=["docs/cached.rst"],
+            data=["docs/cached.md"],
             expires_at=time.monotonic() + 3600,
         )
 
@@ -204,7 +222,52 @@ class TestGetTree:
             paths = await client.get_tree()
             mock_cls.assert_not_called()
 
-        assert paths == ["docs/cached.rst"]
+        assert paths == ["docs/cached.md"]
+
+    async def test_uses_branch_from_env(self, monkeypatch):
+        monkeypatch.setenv("VYOS_DOCS_BRANCH", "sagitta")
+        client = DocsClient()
+        assert client.branch == "sagitta"
+
+        mock_response = MagicMock()
+        mock_response.json.return_value = {"tree": []}
+        mock_response.raise_for_status = lambda: None
+
+        with patch("vyos_mcp.docs.httpx.AsyncClient") as mock_cls:
+            mock_http = AsyncMock()
+            mock_http.get.return_value = mock_response
+            mock_ctx = AsyncMock()
+            mock_ctx.__aenter__.return_value = mock_http
+            mock_cls.return_value = mock_ctx
+
+            await client.get_tree()
+
+        mock_http.get.assert_called_once_with(
+            "https://api.github.com/repos/vyos/vyos-documentation/"
+            "git/trees/sagitta?recursive=1"
+        )
+
+    def test_default_branch(self, monkeypatch):
+        monkeypatch.delenv("VYOS_DOCS_BRANCH", raising=False)
+        assert DocsClient().branch == "rolling"
+
+    async def test_http_error_includes_branch(self):
+        client = DocsClient(branch="missing")
+        request = httpx.Request("GET", "https://api.github.com/test")
+        mock_response = MagicMock()
+        mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "404", request=request, response=httpx.Response(404, request=request)
+        )
+
+        with patch("vyos_mcp.docs.httpx.AsyncClient") as mock_cls:
+            mock_http = AsyncMock()
+            mock_http.get.return_value = mock_response
+            mock_ctx = AsyncMock()
+            mock_ctx.__aenter__.return_value = mock_http
+            mock_cls.return_value = mock_ctx
+
+            with pytest.raises(RuntimeError, match="branch 'missing'.*HTTP 404"):
+                await client.get_tree()
 
 
 class TestReadPage:
@@ -223,14 +286,34 @@ class TestReadPage:
             mock_ctx.__aenter__.return_value = mock_http
             mock_cls.return_value = mock_ctx
 
-            content = await client.read_page("docs/configuration/firewall/groups.rst")
+            content = await client.read_page("docs/configuration/firewall/groups.md")
 
         assert content == "Firewall Groups\n===============\n\nContent."
-        assert "docs/configuration/firewall/groups.rst" in client._page_cache
+        assert "docs/configuration/firewall/groups.md" in client._page_cache
+
+    async def test_fetch_uses_branch_in_url(self):
+        client = DocsClient(branch="sagitta")
+        mock_response = MagicMock()
+        mock_response.text = "Content."
+        mock_response.raise_for_status = lambda: None
+
+        with patch("vyos_mcp.docs.httpx.AsyncClient") as mock_cls:
+            mock_http = AsyncMock()
+            mock_http.get.return_value = mock_response
+            mock_ctx = AsyncMock()
+            mock_ctx.__aenter__.return_value = mock_http
+            mock_cls.return_value = mock_ctx
+
+            await client.read_page("docs/configuration/firewall/groups.md")
+
+        mock_http.get.assert_called_once_with(
+            "https://raw.githubusercontent.com/vyos/vyos-documentation/"
+            "sagitta/docs/configuration/firewall/groups.md"
+        )
 
     async def test_uses_cache_on_second_call(self):
         client = DocsClient()
-        path = "docs/cached.rst"
+        path = "docs/cached.md"
         client._page_cache[path] = CacheEntry(
             data="cached content",
             expires_at=time.monotonic() + 3600,

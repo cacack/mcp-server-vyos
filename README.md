@@ -32,6 +32,7 @@ Set environment variables:
 - `VYOS_URL` — Router API endpoint (e.g., `https://vyos.example.com`)
 - `VYOS_API_KEY` — API key for authentication
 - `VYOS_READ_ONLY` — Set to `true` to disable all mutating tools (config changes, reboot, poweroff, etc.)
+- `VYOS_DOCS_BRANCH` — Branch of `vyos/vyos-documentation` used for docs lookup (default: `rolling`)
 
 ### VyOS Router Setup
 
