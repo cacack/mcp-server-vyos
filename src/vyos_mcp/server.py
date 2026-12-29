@@ -360,7 +360,7 @@ async def vyos_load(file: str) -> dict:
 
     Args:
         file: Path to config file on the router,
-            e.g. "/config/test.config"
+            e.g. "/config/test.config" (remote URLs are rejected)
     """
     client = _get_client()
     return await client.load(file)
@@ -374,7 +374,7 @@ async def vyos_merge(file: str | None = None, string: str | None = None) -> dict
     config string (VyOS curly-brace format).
 
     Args:
-        file: Path to config file on the router
+        file: Path to config file on the router (remote URLs are rejected)
         string: Inline config in VyOS format, e.g.
             'interfaces { ethernet eth1 { description "test" } }'
     """
