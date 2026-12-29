@@ -39,7 +39,7 @@ dependencies in `pyproject.toml`, run `uv lock` and commit the result.
 - `confirm` requires `{"op": "confirm", "path": []}` — path field is mandatory, even empty
 - `commit-confirm` uses `confirm_time` as a top-level field alongside `commands`, not per-command (per-command is silently ignored → permanent commit). An armed response `data` contains "Initialized commit-confirm; N minutes to confirm before reload"
 - A commit-confirm while one is pending still commits, then returns HTTP 400 "Another confirm is pending"; the pending timer reverts both on expiry
-- `/config-file` `load`/`merge` accept remote URLs in `file` (http, https, ftp, tftp, scp, sftp) and commit without rollback unless top-level `confirm_time` is sent; the client rejects URLs and always sends `confirm_time` (from vyos-1x source, not router-tested)
+- `/config-file` `load`/`merge` accept remote URLs in `file` (http, https, ftp, tftp, scp, sftp) and commit without rollback unless top-level `confirm_time` is sent; the client rejects URLs and always sends `confirm_time` (URL handling is from vyos-1x source, not router-tested). `merge` `string` needs one value per line; a one-line config is a parse error. A merge that changes nothing succeeds without the armed marker
 - `reboot`/`poweroff` require `"path": ["now"]`
 - `/retrieve` supports three ops: `showConfig`, `returnValues`, `exists`
 - Config diffs: `/show` rejects `configuration compare` (config-mode), and `system commit diff N` returns empty `data` for any N. `system commit file N` works (unknown N → `success: true` with a traceback in `data`), so `config_diff` diffs revision files client-side. The API has no running-vs-saved comparison

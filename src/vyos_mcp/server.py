@@ -383,8 +383,13 @@ async def vyos_merge(file: str | None = None, string: str | None = None) -> dict
 
     Args:
         file: Path to config file on the router (remote URLs are rejected)
-        string: Inline config in VyOS format, e.g.
-            'interfaces { ethernet eth1 { description "test" } }'
+        string: Inline config in VyOS format. Each value needs its own
+            line; one-line configs are a syntax error. Example:
+            interfaces {
+                ethernet eth1 {
+                    description "test"
+                }
+            }
     """
     client = _get_client()
     return await client.merge(file=file, string=string)

@@ -262,7 +262,7 @@ class TestPayloads:
         )
 
     async def test_merge_string(self, client):
-        cfg = 'interfaces { ethernet eth1 { description "test" } }'
+        cfg = 'interfaces {\n    ethernet eth1 {\n        description "test"\n    }\n}'
         client._post.return_value = ARMED
         await client.merge(string=cfg)
         client._post.assert_called_once_with(
