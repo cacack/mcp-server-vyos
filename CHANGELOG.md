@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.0](https://github.com/cacack/mcp-server-vyos/compare/v0.6.0...v0.7.0) (2026-12-29)
+
+
+### Features
+
+* **server:** annotate tools as read-only or destructive ([c479c8f](https://github.com/cacack/mcp-server-vyos/commit/c479c8f92547e622d69eb4fe91e05c76ffee6e1b))
+
+
+### Bug Fixes
+
+* **client:** handle no-change commits and reboot-mode rollback ([39fa516](https://github.com/cacack/mcp-server-vyos/commit/39fa516a18cb10d117d9d0d664dfc0d0234b418c))
+* **client:** reject remote URLs in config load and merge ([5fece63](https://github.com/cacack/mcp-server-vyos/commit/5fece634c7a435d21b3f01b50987175e114f2de2))
+* **client:** use commit-confirm for config load and merge ([b1341d5](https://github.com/cacack/mcp-server-vyos/commit/b1341d5255f572dbc088e48a8927fa01ce85f580))
+* **docs:** reject docs paths outside the VyOS docs tree ([5e65f76](https://github.com/cacack/mcp-server-vyos/commit/5e65f763d059b2f5b012c89d43388053ac6ec7a8))
+* **docs:** use rolling branch and Markdown pages ([498d43b](https://github.com/cacack/mcp-server-vyos/commit/498d43bca0e5feadae68b077dfc59caaf0b91f68))
+
 ## [0.6.0](https://github.com/cacack/mcp-server-vyos/compare/v0.5.1...v0.6.0) (2026-10-05)
 
 
