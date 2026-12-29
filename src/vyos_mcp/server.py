@@ -7,6 +7,7 @@ import os
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from vyos_mcp.client import VyOSClient
 from vyos_mcp.docs import DocsClient
@@ -38,9 +39,18 @@ _CLIENT_ERRORS = (TimeoutError, RuntimeError, ValueError)
 
 
 def _tool():
-    """Register a tool whose anticipated client errors reach the model."""
+    """Register a tool whose anticipated client errors reach the model.
+
+    Tools in `_MUTATING_TOOLS` are annotated as destructive and all others as
+    read-only, so MCP clients can prompt before changes.
+    """
 
     def decorator(fn):
+        mutating = fn.__name__ in _MUTATING_TOOLS
+        annotations = ToolAnnotations(
+            read_only_hint=not mutating, destructive_hint=mutating
+        )
+
         @functools.wraps(fn)
         async def wrapper(*args, **kwargs):
             try:
@@ -48,7 +58,7 @@ def _tool():
             except _CLIENT_ERRORS as e:
                 raise ToolError(str(e)) from e
 
-        return mcp.tool()(wrapper)
+        return mcp.tool(annotations=annotations)(wrapper)
 
     return decorator
 
